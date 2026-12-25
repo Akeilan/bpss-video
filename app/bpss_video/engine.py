@@ -1796,6 +1796,7 @@ def encoding_profile(fmt, width, height, fps):
     if fmt == "av1-stage":
         # the film on its way to AV1 (av1_via_ffmpeg): close to lossless, quick to make
         ccaps, vcaps, acaps = "video/x-matroska", "video/x-h264", "audio/x-flac"
+        venc = _pick("x264enc")
     elif fmt == "webm":
         ccaps = _CONTAINERS[fmt][0]
         vcaps = "video/x-vp9" if _pick("vp9enc") else "video/x-vp8"
@@ -1809,6 +1810,10 @@ def encoding_profile(fmt, width, height, fps):
         venc = _pick("svtav1enc")
     else:
         ccaps, vcaps, acaps = _CONTAINERS.get(fmt, _CONTAINERS["mp4"])[0], "video/x-h264", "audio/mpeg,mpegversion=4"
+        # x264 by name: VA-API's H.264 encoder (gstreamer1.0-vaapi) has the same rank and sorts
+        # first, and on some graphics chips it writes an empty film ("Could not configure
+        # supporting library")
+        venc = _pick("x264enc")
     cont = GstPbutils.EncodingContainerProfile.new(fmt, None, Gst.Caps.from_string(ccaps), None)
     vp = GstPbutils.EncodingVideoProfile.new(Gst.Caps.from_string(vcaps), None, raw_v, 0)
     if venc:
