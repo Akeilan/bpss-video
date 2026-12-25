@@ -312,6 +312,39 @@ def prepare(project, on_progress=None, stop=None):
     return made
 
 
+def _decode_pipe(uri, kind, steps, caps, sync=None, max_buffers=None):
+    """uridecodebin -> steps -> caps -> appsink, built element by element with the address set as a
+    property: an address is never read as pipeline text, so one from a project file can't add
+    elements of its own (SR-08). (pipeline, appsink)."""
+    pipe = Gst.Pipeline.new(None)
+    src = Gst.ElementFactory.make("uridecodebin", None)
+    src.set_property("uri", uri)
+    chain = [Gst.ElementFactory.make(n, None) for n in steps]
+    filt = Gst.ElementFactory.make("capsfilter", None)
+    filt.set_property("caps", Gst.Caps.from_string(caps))
+    sink = Gst.ElementFactory.make("appsink", None)
+    if sync is not None:
+        sink.set_property("sync", sync)
+    if max_buffers is not None:
+        sink.set_property("max-buffers", max_buffers)
+    elements = chain + [filt, sink]
+    pipe.add(src)
+    for e in elements:
+        pipe.add(e)
+    for a, b in zip(elements, elements[1:]):
+        a.link(b)
+    first = chain[0].get_static_pad("sink")
+
+    def pad_added(_src, pad):
+        if first.is_linked():
+            return
+        c = pad.get_current_caps() or pad.query_caps(None)
+        if c is not None and c.get_size() and c.get_structure(0).get_name().startswith(kind + "/"):
+            pad.link(first)
+    src.connect("pad-added", pad_added)
+    return pipe, sink
+
+
 def thumbnail(info, t=None, width=160):
     """A picture of the media at time t (default: a tenth of the way in)."""
     init()
@@ -328,10 +361,8 @@ def thumbnail(info, t=None, width=160):
     if not info.get("has_video") and not info.get("is_image"):
         return None
     t = (0.0 if info.get("is_image") else info["duration"] * 0.1) if t is None else t
-    pipe = Gst.parse_launch(
-        "uridecodebin uri=%s ! videoconvert ! videoscale ! video/x-raw,format=RGB,width=%d,height=%d,pixel-aspect-ratio=1/1 "
-        "! appsink name=sink" % (info["uri"], width, height))
-    sink = pipe.get_by_name("sink")
+    pipe, sink = _decode_pipe(info["uri"], "video", ("videoconvert", "videoscale"),
+                              "video/x-raw,format=RGB,width=%d,height=%d,pixel-aspect-ratio=1/1" % (width, height))
     pb = None
     try:
         pipe.set_state(Gst.State.PAUSED)
@@ -388,10 +419,8 @@ def brightness_at(uri, times, width=32, height=18):
     """The average brightness, 0..255, of the film at each of `times` seconds. None where a frame
     couldn't be read. One pipeline, seeking to each point: cheap even on a long film."""
     init()
-    pipe = Gst.parse_launch(
-        "uridecodebin uri=%s ! videoconvert ! videoscale ! video/x-raw,format=GRAY8,width=%d,height=%d,"
-        "pixel-aspect-ratio=1/1 ! appsink name=sink" % (uri, width, height))
-    sink = pipe.get_by_name("sink")
+    pipe, sink = _decode_pipe(uri, "video", ("videoconvert", "videoscale"),
+                              "video/x-raw,format=GRAY8,width=%d,height=%d,pixel-aspect-ratio=1/1" % (width, height))
     stride = (width + 3) // 4 * 4
     out = []
     try:
@@ -547,11 +576,9 @@ def waveform(info):
     init()
     n = wave_points(info.get("duration") or 0)
     rate = 8000
-    pipe = Gst.parse_launch(
-        "uridecodebin uri=%s ! audioconvert ! audioresample ! "
-        "audio/x-raw,format=S16LE,channels=1,rate=%d,layout=interleaved ! appsink name=sink sync=false max-buffers=64"
-        % (info["uri"], rate))
-    sink = pipe.get_by_name("sink")
+    pipe, sink = _decode_pipe(info["uri"], "audio", ("audioconvert", "audioresample"),
+                              "audio/x-raw,format=S16LE,channels=1,rate=%d,layout=interleaved" % rate,
+                              sync=False, max_buffers=64)
     peaks = [0.0] * n
     per = max(1, int(round(rate * (info.get("duration") or 1) / n)))   # samples a slice
     try:

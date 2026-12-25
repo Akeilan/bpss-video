@@ -662,13 +662,17 @@ class ReelWindow(Gtk.ApplicationWindow):
     def say_missing(self):
         """Name the media files that aren't where the project left them (R9-02)."""
         missing = self.project.missing_media()
+        said = model.refused_text(getattr(self.project, "refused", None))     # SR-08
         if missing:
-            self.notice("%d media file%s couldn't be found: %s. %s marked on the timeline; right-click %s in "
-                        "the Media bin and choose Find File." % (
-                            len(missing), "" if len(missing) == 1 else "s",
-                            ", ".join(m["name"] for m in missing[:3]) + ("…" if len(missing) > 3 else ""),
-                            "Its clips are" if len(missing) == 1 else "Their clips are",
-                            "it" if len(missing) == 1 else "one"), 40)
+            said = (said + " " if said else "") + (
+                "%d media file%s couldn't be found: %s. %s marked on the timeline; right-click %s in "
+                "the Media bin and choose Find File." % (
+                    len(missing), "" if len(missing) == 1 else "s",
+                    ", ".join(m["name"] for m in missing[:3]) + ("…" if len(missing) > 3 else ""),
+                    "Its clips are" if len(missing) == 1 else "Their clips are",
+                    "it" if len(missing) == 1 else "one"))
+        if said:
+            self.notice(said, 40)
         return missing
 
     def cmd_find_media(self, arg=None):

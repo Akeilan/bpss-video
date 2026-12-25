@@ -279,9 +279,10 @@ def camera_source(device):
     """The element description that reads a camera (device "test": a moving test picture)."""
     if device == "test":
         return "videotestsrc is-live=true pattern=ball"
+    q = device.replace("\\", "\\\\").replace('"', '\\"') if device else None   # quoted, whatever its name
     if WINDOWS:
-        return "mfvideosrc device-path=\"%s\"" % device.replace("\\", "\\\\") if device else "mfvideosrc"
-    return "v4l2src device=\"%s\"" % device if device else "v4l2src"
+        return "mfvideosrc device-path=\"%s\"" % q if device else "mfvideosrc"
+    return "v4l2src device=\"%s\"" % q if device else "v4l2src"
 
 
 def screen_source(kind, xid=None, area=None):

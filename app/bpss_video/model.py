@@ -122,6 +122,8 @@ class EditError(Exception):
 class Project:
     def __init__(self, data=None, path=None):
         self.data = data or new_project()
+        # media a project file named that isn't a file on this computer, left out (SR-08)
+        self.refused = self.data.pop("_refused", None) or []
         for t in TRACKS:
             self.data["tracks"].setdefault(t, [])
         self.data.setdefault("markers", [])      # R4-05: older projects have none
@@ -1558,6 +1560,18 @@ def check_project(data):
     data["fps"] = int(fps) if fps and 1 <= fps <= 240 else 30
     media = [m for m in (data.get("media") if isinstance(data.get("media"), list) else [])
              if isinstance(m, dict) and isinstance(m.get("uri"), str)]
+    # Only files on this computer: a project may name a file:// address or a plain path, nothing
+    # else, and every address is rewritten in one plain form (SR-08).
+    refused, renamed, kept = [], {}, []
+    for m in media:
+        uri = safe_media_uri(m["uri"])
+        if uri is None:
+            refused.append(m["uri"])
+            continue
+        renamed[m["uri"]] = uri
+        m["uri"] = uri
+        kept.append(m)
+    media = kept
     for m in media:
         m.setdefault("name", os.path.basename(uri_to_path(m["uri"]) or m["uri"]))
         m["duration"] = _number(m.get("duration"), IMAGE_SECONDS) or IMAGE_SECONDS
@@ -1578,6 +1592,13 @@ def check_project(data):
                 continue
             if kind == "media" and not isinstance(c.get("media"), str):
                 continue
+            if kind == "media":
+                uri = renamed.get(c["media"]) or safe_media_uri(c["media"])
+                if uri is None:
+                    if c["media"] not in refused:
+                        refused.append(c["media"])
+                    continue
+                c["media"] = uri
             if c.get("inset") is not None:
                 c["inset"] = inset_of(c)
             if c.get("framing") not in (None, "fit", "fill"):
@@ -1629,7 +1650,40 @@ def check_project(data):
     nid = data.get("next_id")
     data["next_id"] = max(nid if isinstance(nid, int) else 0, top + 1)
     data.setdefault("version", 1)
+    data.pop("_refused", None)
+    if refused:
+        data["_refused"] = refused
     return data
+
+
+def safe_media_uri(text):
+    """The file:// address of a media file a project names, or None when it names anything other
+    than a file on this computer (a web address, a device, or text that is not an address at all).
+    Takes a file:// address or a plain full path (SR-08)."""
+    if not isinstance(text, str) or not text or "\x00" in text or len(text) > 4096:
+        return None
+    if text.startswith("file:"):
+        path = uri_to_path(text) if text.startswith("file://") else None
+    elif os.path.isabs(text):
+        path = text
+    else:
+        return None
+    if not path or "\x00" in path or not os.path.isabs(path):
+        return None
+    try:
+        return path_to_uri(path)
+    except (ValueError, OSError):
+        return None
+
+
+def refused_text(refused):
+    """What to tell the person about media a project named that isn't a file (SR-08)."""
+    if not refused:
+        return ""
+    names = ", ".join("“%s”" % (r if len(r) <= 60 else r[:57] + "…") for r in refused[:3])
+    return ("%d media item%s in this project %s not a file on this computer, so %s left out: %s."
+            % (len(refused), "" if len(refused) == 1 else "s", "is" if len(refused) == 1 else "are",
+               "it was" if len(refused) == 1 else "they were", names + ("…" if len(refused) > 3 else "")))
 
 
 def uri_to_path(uri):

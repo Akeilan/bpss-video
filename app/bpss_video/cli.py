@@ -72,6 +72,8 @@ def render(args):
     except (OSError, ValueError, model.EditError) as e:
         _say("Can't open %s: %s" % (src, e))
         return 1
+    if project.refused:
+        _say(model.refused_text(project.refused))     # SR-08
     gone = project.missing_clips()
     if gone:
         names = ", ".join(sorted({c["name"] for c in gone})[:5])
