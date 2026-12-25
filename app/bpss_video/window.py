@@ -1401,6 +1401,42 @@ class ReelWindow(Gtk.ApplicationWindow):
         self.pick_dialog = None
         return items[i][1] if ok and i >= 0 else None
 
+    def finish_recording(self, timeout=12.0):
+        """Closing the window while recording (SR-64): the recording is stopped and finished
+        properly — the muxer writes its index — and goes on the timeline as Stop would put it, so
+        the save question that follows covers it. A recording still waiting for the desktop to
+        say what to share has nothing in it yet, and is just ended. False: it did not finish in
+        time (the window stays open; the file is left where it is)."""
+        rec = self.recorder
+        if rec is None:
+            return True
+        if rec.pipeline is None:
+            bar = getattr(self, "record_bar", None)
+            if bar is not None:
+                bar.cancel()
+            else:
+                rec.cancel()
+                self.recorder = None
+            return True
+        self.notice("Finishing the recording…", 30)
+        bar = getattr(self, "record_bar", None)
+        if bar is not None:
+            bar.stop()
+        else:
+            rec.stop()
+        end = GLib.get_monotonic_time() + int(timeout * 1e6)
+        ctx = GLib.MainContext.default()
+        while self.recorder is rec and GLib.get_monotonic_time() < end:
+            ctx.iteration(False)
+            if not ctx.pending():
+                GLib.usleep(5000)
+        if self.recorder is rec:
+            self.message("The recording hasn't finished yet.",
+                         "It is being written to “%s”. Close the window again in a moment." % rec.path,
+                         Gtk.MessageType.WARNING)
+            return False
+        return True
+
     def _record_state(self, state, info):
         if state == "recording":
             return
@@ -1412,18 +1448,23 @@ class ReelWindow(Gtk.ApplicationWindow):
         if state == "error":
             self.message("Recording", info, Gtk.MessageType.ERROR)
             return
+        broken = getattr(rec, "broken", None)
         if state == "done" and isinstance(info, tuple):
             screen, camera, offset = info
             if os.path.exists(screen) and os.path.exists(camera):
                 self._place_screen_camera(screen, camera, offset)
                 self.notice("Recorded the screen and the camera: %s." % os.path.basename(screen), 12)
-            return
-        if state == "done" and info and os.path.exists(info):
+        elif state == "done" and info and os.path.exists(info):
             ms = self.import_uris([model.path_to_uri(info)])
             if ms:
                 track = "audio" if rec.kind == "voice" else "video"
                 self.add_media_to_timeline([ms[0]["uri"]], track=track, at=self._record_at)
                 self.notice("Recorded %s." % os.path.basename(info), 12)
+        if broken and state == "done":
+            # it stopped by itself (SR-64): what was made until then is kept, and where it is told
+            kept = info if isinstance(info, tuple) else (info,)
+            self.message(broken, "What was recorded until then is kept, and is on the timeline: %s."
+                         % ", ".join("“%s”" % p for p in kept[:2] if isinstance(p, str)), Gtk.MessageType.WARNING)
 
     # ------------------------------------------------------------ clipboard
     def copy_clips(self, cut=False):
@@ -2604,8 +2645,8 @@ class ReelWindow(Gtk.ApplicationWindow):
 
     def on_delete(self, w, ev):
         """True keeps the window open."""
-        if self.recorder is not None:
-            self.recorder.stop()
+        if self.recorder is not None and not self.finish_recording():
+            return True
         if self.exports:
             d = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION,
                                   buttons=Gtk.ButtonsType.NONE, text="A video is still being exported.")

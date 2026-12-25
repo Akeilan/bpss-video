@@ -343,6 +343,9 @@ class Recorder:
         self.pipeline = None
         self.started = None
         self._stopping = False
+        self.broken = None          # why the recording stopped by itself, when it did (SR-64)
+        self._salvaging = False
+        self._ended = set()         # the files whose muxer has finished them
 
     def start(self):
         if self.screen_kind in ("screen", "window") and is_wayland():
@@ -367,7 +370,7 @@ class Recorder:
         """One picture branch: source, a mark for its first frame, H.264 into its own MP4."""
         enc = ("videoconvert ! videorate ! video/x-raw,framerate=30/1 "
                "! x264enc speed-preset=ultrafast tune=zerolatency key-int-max=60 ! h264parse ! queue "
-               "! mp4mux name=%s ! filesink location=\"%s\"" % (mux, self._loc(path)))
+               "! mp4mux name=%s ! filesink name=file_%s location=\"%s\"" % (mux, mux, self._loc(path)))
         if view:
             return ("%s ! queue ! identity name=first_%s ! tee name=tee_%s "
                     "tee_%s. ! queue ! %s "
@@ -378,7 +381,7 @@ class Recorder:
     def _launch(self, vsrc):
         if self.kind == "voice":
             desc = ("%s ! queue ! audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 "
-                    "! wavenc ! filesink location=\"%s\"" % (audio_source(), self._loc(self.path)))
+                    "! wavenc name=mux ! filesink name=file_mux location=\"%s\"" % (audio_source(), self._loc(self.path)))
         else:
             aac = "avenc_aac" if Gst.ElementFactory.find("avenc_aac") else "voaacenc"
             view = self.want_view and Gst.ElementFactory.find("gtksink") is not None
@@ -447,6 +450,14 @@ class Recorder:
                 except OSError:
                     pass
 
+    def _remove_files_but(self, keep):
+        for p in self._files():
+            if p != keep:
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+
     def cancel(self):
         if self.pipeline is not None:
             self.pipeline.set_state(Gst.State.NULL)
@@ -454,7 +465,7 @@ class Recorder:
         self._remove_files()
 
     def _force_end(self):
-        if self.pipeline is not None:
+        if self.pipeline is not None and not self._salvaging:
             self._finish()
         return False
 
@@ -480,4 +491,74 @@ class Recorder:
             self._finish()
         elif msg.type == Gst.MessageType.ERROR:
             err, _dbg = msg.parse_error()
-            self._fail("Recording stopped: %s" % err.message)
+            if self.started is None:
+                self._fail("Recording stopped: %s" % err.message)
+            else:
+                self._salvage("Recording stopped: %s" % err.message)
+
+    # ------------------------------------------------------------ SR-64: an error keeps what was made
+    def _files(self):
+        return [p for p in (self.path, self.camera_path) if p]
+
+    def _salvage(self, why):
+        """Something broke while recording (a camera unplugged, a microphone gone): what was
+        recorded until then is kept. Each muxer is told the stream has ended, so it writes the
+        index that makes its file playable; the files are handed over as a finished recording,
+        with the reason in self.broken. What can't be finished in a few seconds is kept as it is."""
+        if self.broken is None:
+            self.broken = why
+        if self._salvaging:
+            return
+        self._salvaging = True
+        muxers = []
+        for mux in ("mux", "cmux"):
+            m = self.pipeline.get_by_name(mux)
+            sink = self.pipeline.get_by_name("file_" + mux)
+            if m is None or sink is None:
+                continue
+            muxers.append(m)
+            sink.get_static_pad("sink").add_probe(Gst.PadProbeType.EVENT_DOWNSTREAM, self._file_ended, mux)
+        self._muxers = len(muxers)
+        for m in muxers:
+            it = m.iterate_sink_pads()
+            while True:
+                ok, pad = it.next()
+                if ok != Gst.IteratorResult.OK:
+                    if ok == Gst.IteratorResult.RESYNC:
+                        it.resync()
+                        continue
+                    break
+                pad.send_event(Gst.Event.new_eos())
+        GLib.timeout_add_seconds(5, self._salvaged)
+
+    def _file_ended(self, pad, info, mux):
+        ev = info.get_event()
+        if ev is not None and ev.type == Gst.EventType.EOS:
+            GLib.idle_add(self._one_ended, mux)
+        return Gst.PadProbeReturn.OK
+
+    def _one_ended(self, mux):
+        self._ended.add(mux)
+        if len(self._ended) >= self._muxers:
+            self._salvaged()
+        return False
+
+    def _salvaged(self):
+        if self.pipeline is None:
+            return False
+        self.pipeline.set_state(Gst.State.NULL)
+        self.pipeline = None
+        kept = [p for p in self._files() if os.path.exists(p) and os.path.getsize(p) > 0]
+        if not kept:
+            # nothing worth keeping: as before, nothing left behind
+            self._remove_files()
+            self.on_state("error", self.broken)
+            return False
+        if self.both and len(kept) == 1:
+            self._remove_files_but(kept[0])
+            self.on_state("done", kept[0])
+        elif self.both:
+            self.on_state("done", (self.path, self.camera_path, self.camera_offset()))
+        else:
+            self.on_state("done", self.path)
+        return False
