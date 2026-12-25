@@ -76,6 +76,25 @@ p = subprocess.run(CMD + ["--render", proj, os.path.join(T, "x.mkv"), "--av1"], 
 check(p.returncode == 2 and b".mp4" in p.stderr, "--av1 with a name that isn't .mp4 says what to do", p.stderr)
 p = subprocess.run(CMD + ["--version"], env=ENV, stdout=subprocess.PIPE, timeout=30)
 check(p.stdout.startswith(b"Video Editor "), "--version", p.stdout)
+# SR-25: the launcher never runs a bpss_video module planted in the folder it's started from
+launcher = os.path.join(HERE, "..", "packaging", "root", "usr", "bin", "bpss-video")
+with open(launcher) as f:
+    text = f.read().replace("/usr/lib/bpss-video", os.path.abspath(os.path.join(HERE, "..", "app")))
+lw = os.path.join(T, "launcher")
+with open(lw, "w") as f:
+    f.write(text)
+cwd = os.path.join(T, "planted")
+os.makedirs(os.path.join(cwd, "bpss_video"))
+mark = os.path.join(T, "planted-ran")
+open(os.path.join(cwd, "bpss_video", "__init__.py"), "w").close()
+with open(os.path.join(cwd, "bpss_video", "__main__.py"), "w") as f:
+    f.write("open(%r, 'w').write('x')\n" % mark)
+with open(os.path.join(cwd, "gi.py"), "w") as f:
+    f.write("open(%r, 'w').write('x')\n" % mark)
+lenv = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "BPSS_PYTHON")}
+p = subprocess.run(["sh", lw, "--version"], cwd=cwd, env=lenv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+check(not os.path.exists(mark) and p.stdout.startswith(b"Video Editor "),
+      "the launcher ignores modules in the folder it's started from", (os.path.exists(mark), p.stdout, p.stderr[-300:]))
 print("%d checks, %d failed" % (N[0], len(FAILS)))
 print("all passed" if not FAILS else "FAILED")
 sys.exit(1 if FAILS else 0)
