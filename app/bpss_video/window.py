@@ -67,6 +67,13 @@ class ReelWindow(Gtk.ApplicationWindow):
         self.search.get_style_context().add_class("bpss-search")
         self.search.set_width_chars(28)
         self.search.connect("activate", self.on_search)
+        self._search_ph = Gtk.CssProvider()
+        self.search.get_style_context().add_provider(self._search_ph, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 9)
+        self.search.connect("focus-in-event", lambda *_: self._search_placeholder())
+        self.search.connect("focus-out-event", lambda *_: self._search_placeholder())
+        from . import appearance
+        appearance.on_change(lambda _d: self._search_placeholder())
+        self._search_placeholder()
         self.header.pack_end(self.search)
         self.set_titlebar(self.header)
 
@@ -178,6 +185,17 @@ class ReelWindow(Gtk.ApplicationWindow):
         fs.connect("clicked", lambda *_: self.run("full-screen"))
         bar.pack_end(fs, False, False, 0)
         return bar
+
+    def _search_placeholder(self):
+        """GTK 3 draws an entry's placeholder in the named colour placeholder_text_color (mid grey,
+        #808080, if no one names it), whatever the entry's own colour: 2.7:1 on the navy the light
+        look puts behind the search box, 2.3:1 on the pale box of the dark look. Name it for this
+        entry alone, for what is behind it now: navy (light look, not focused) or a light box."""
+        from . import appearance
+        on_navy = not appearance.is_dark() and not self.search.has_focus()
+        self._search_ph.load_from_data(("@define-color placeholder_text_color %s;"
+                                        % ("#c4cddc" if on_navy else "#4a4a4a")).encode())
+        return False
 
     def _draw_meter(self, area, cr):
         """Two bars, left and right, green up to about -18 dB, amber, then red at the top."""

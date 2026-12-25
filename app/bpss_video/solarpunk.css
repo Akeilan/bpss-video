@@ -10,8 +10,10 @@
   border-radius: 6px; margin: 5px 1px; }
 .bpss-titlebar button.titlebutton:hover { background: alpha(@title_bg, 0.75); }
 .bpss-titlebar button.titlebutton.close:hover { background: #e81123; }
-/* the search box sits over the sunny end: it keeps the app colour behind its words */
-.bpss-titlebar entry.bpss-search:not(:focus) { background: alpha(@title_bg, 0.92); }
+/* the search box sits over the sunny end: it keeps the app colour behind its words, so they are
+   white (Video's navy, unlike Slides' orange, needs light words: SR-89) */
+.bpss-titlebar entry.bpss-search:not(:focus) { background: alpha(@title_bg, 0.92); color: #ffffff; }
+.bpss-titlebar entry.bpss-search:not(:focus) image { color: #ffffff; }
 .bpss-tabs, .bpss-ribbon {
   background-color: #f1ecd0;
   background-image: linear-gradient(to right, #f6e3a8 0%, #eef0cf 55%, mix(@accent, #ffffff, 0.84) 100%); }
