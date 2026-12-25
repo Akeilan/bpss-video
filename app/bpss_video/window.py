@@ -764,7 +764,9 @@ class ReelWindow(Gtk.ApplicationWindow):
     def _chooser(self, title, action, name=None, filters=()):
         fc = Gtk.FileChooserNative(title=title, transient_for=self, action=action)
         if action == Gtk.FileChooserAction.SAVE:
-            fc.set_do_overwrite_confirmation(True)
+            # not the chooser's own question: it would ask about the name as typed, before its
+            # ending is put on (SR-60e). _save_path asks about the file that will be written.
+            fc.set_do_overwrite_confirmation(False)
             if name:
                 fc.set_current_name(name)
         for label, pats in filters:
@@ -775,12 +777,42 @@ class ReelWindow(Gtk.ApplicationWindow):
             fc.add_filter(f)
         return fc
 
+    def _save_path(self, title, name, ext, filters):
+        """Where to write a file: the name chosen, with its ending (ext) put on first, and then —
+        only if that file is already there — the question whether to replace it (SR-60e). No to
+        the question chooses again. None: cancelled."""
+        while True:
+            fc = self._chooser(title, Gtk.FileChooserAction.SAVE, name, filters)
+            ok = fc.run() == Gtk.ResponseType.ACCEPT
+            path = fc.get_filename() if ok else None
+            fc.destroy()
+            if not path:
+                return None
+            if not path.lower().endswith(ext):
+                path += ext
+            if not os.path.exists(path) or self.confirm_replace(path):
+                return path
+            name = os.path.basename(path)
+
+    def confirm_replace(self, path):
+        d = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION,
+                              buttons=Gtk.ButtonsType.NONE,
+                              text="A file named “%s” already exists. Do you want to replace it?" % os.path.basename(path))
+        d.set_title(APP_NAME)
+        d.format_secondary_text("It is in “%s”. Replacing it overwrites what it holds."
+                                % os.path.basename(os.path.dirname(path) or os.sep))
+        d.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        d.add_button("Replace", Gtk.ResponseType.OK)
+        d.set_default_response(Gtk.ResponseType.CANCEL)
+        self.replace_dialog = d
+        r = d.run()
+        d.destroy()
+        self.replace_dialog = None
+        return r == Gtk.ResponseType.OK
+
     def save_as(self):
-        fc = self._chooser("Save As", Gtk.FileChooserAction.SAVE, os.path.splitext(self.doc_name())[0] + ".reel",
-                           [("Video Editor projects", ["*.reel"])])
-        ok = fc.run() == Gtk.ResponseType.ACCEPT
-        path = fc.get_filename() if ok else None
-        fc.destroy()
+        path = self._save_path("Save As", os.path.splitext(self.doc_name())[0] + ".reel", ".reel",
+                               [("Video Editor projects", ["*.reel"])])
         return self.save(path) if path else False
 
     def open_dialog(self):
@@ -972,15 +1004,10 @@ class ReelWindow(Gtk.ApplicationWindow):
             return None
         self.app.settings["export_format"], self.app.settings["export_preset"] = fmt, preset
         ext = engine.EXTENSIONS.get(fmt, ".mp4")
-        fc = self._chooser("Export Video", Gtk.FileChooserAction.SAVE, os.path.splitext(self.doc_name())[0] + ext,
-                           [(engine.FORMATS[fmt], ["*" + ext])])
-        ok = fc.run() == Gtk.ResponseType.ACCEPT
-        path = fc.get_filename() if ok else None
-        fc.destroy()
+        path = self._save_path("Export Video", os.path.splitext(self.doc_name())[0] + ext, ext,
+                               [(engine.FORMATS[fmt], ["*" + ext])])
         if not path:
             return None
-        if not path.lower().endswith(ext):
-            path += ext
         return self.start_export(path, fmt, preset)
 
     def missing_warnings(self):
@@ -1983,12 +2010,8 @@ class ReelWindow(Gtk.ApplicationWindow):
             self.notice("There are no captions to write out. Insert > Caption makes one.")
             return None
         if path is None:
-            fc = self._chooser("Export Subtitles", Gtk.FileChooserAction.SAVE,
-                               os.path.splitext(self.doc_name())[0] + ".srt",
-                               [("Subtitles (.srt)", ["*.srt"])])
-            ok = fc.run() == Gtk.ResponseType.ACCEPT
-            path = fc.get_filename() if ok else None
-            fc.destroy()
+            path = self._save_path("Export Subtitles", os.path.splitext(self.doc_name())[0] + ".srt", ".srt",
+                                   [("Subtitles (.srt)", ["*.srt"])])
         if not path:
             return None
         try:
