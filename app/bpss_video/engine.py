@@ -1406,6 +1406,7 @@ def _add(project, layer, track, c, width, height, ex, proxies=False, preview=Fal
         # a copy that was rendered at the clip’s speed already runs at it, so nothing stretches it
         # again at playing time (R5-07)
         retimed = fixed is not None and want is not None and abs(want[3] - 1.0) > 1e-9
+        proxied = False
         if fixed is not None:
             # steadied, straightened, retimed (R4-07, R5-07): that copy is the film now, so no small copy
             uri = GLib.filename_to_uri(fixed, None)
@@ -1413,6 +1414,9 @@ def _add(project, layer, track, c, width, height, ex, proxies=False, preview=Fal
             # the small copy, where one has been made: same film, fewer pixels to push (R4-04)
             pp = proxy_path(uri)
             if os.path.exists(pp):
+                # made by decoding the file, so it starts at the film's first picture: like the
+                # Matroska copy, nothing is added to its in point (SR-85)
+                proxied = True
                 uri = GLib.filename_to_uri(pp, None)
                 pw, ph = proxy_size(media)
                 media = dict(media, width=pw, height=ph, upright=False)
@@ -1437,7 +1441,8 @@ def _add(project, layer, track, c, width, height, ex, proxies=False, preview=Fal
             types = GES.TrackType.UNKNOWN
         sp = float(c.get("speed", 1.0))
         inpoint, mdur = c["inpoint"], float(media["duration"])
-        if fixed is None and remuxed is None:
+        late_added = fixed is None and remuxed is None and not proxied
+        if late_added:
             inpoint, mdur = inpoint + late, mdur + late
         if retimed:
             sp = want[3]
@@ -1458,8 +1463,9 @@ def _add(project, layer, track, c, width, height, ex, proxies=False, preview=Fal
             return None
         sound_of = clip
         if apart is not None:
-            # the lossless sound keeps the file's own clock, which the Matroska copy doesn't
-            sin = inpoint + (late if remuxed is not None else 0.0)
+            # the lossless sound keeps the file's own clock, which the Matroska copy and the
+            # small copy don't
+            sin = inpoint + (0.0 if late_added else late)
             sound_of = layer.add_asset(asset(apart), ns(c["start"]), ns(sin), ns(span), GES.TrackType.AUDIO) or clip
         if abs(sp - 1.0) > 1e-6:
             if media.get("has_video") and track in model.PICTURE_TRACKS:
