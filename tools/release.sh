@@ -1,58 +1,105 @@
 #!/bin/bash
-# Video Editor release checks: engine, render and UI tests, desktop themes and the command walk (source,
-# on 22.04), the .deb, then the installed package on 22.04, the second 22.04 machine and 24.04, and a
-# Wayland pass on 24.04.   XD=<X display> tools/release.sh
+# Video Editor release checks, run on the release PC itself (Ubuntu 24.04; releases are 24.04
+# only). Everything is relative to this repository; no chroots, no root.
+#
+#   tools/release.sh                  every engine and render suite and every UI test from source,
+#                                     the desktop-theme run and the command walk, then the .deb
+#                                     (into ../build beside the suite's other debs; OUT=... overrides)
+#   INSTALLED_ONLY=1 tools/release.sh the same suites against the installed package (install the
+#                                     candidate first: sudo apt install ../build/bpss-video_V_all.deb)
+#   XD=<display>                      the Xvfb display to use (default 97; started if not running)
+#   UI_TESTS="..." / SUITES="..."     run only these
+#
+# The tests never touch the desktop: they run on their own Xvfb display (DISPLAY is replaced,
+# WAYLAND_DISPLAY dropped) with a private session bus and no printer (a fake lp, CUPS_SERVER
+# pointed nowhere), and record only test sources (a test tone
+# for the microphone, a test picture for the camera, the Xvfb screen).
+#
+# Not run here (each is printed as SKIP), because it needs root or systems this PC doesn't keep:
+#   - installing the .deb over the last folio-reel / bpss-video and cleanly (dpkg, as root);
+#   - X4-05, the suite's compare-release.sh against the app this replaces: it installs into a
+#     chroot (/srv/jammy). It runs only when that exists or X405=1 is set (with OLD_SRC, PREV).
+#   - the Wayland pass: the suite's tests/wl.sh needs weston, which isn't installed.
 set -u
-R=/home/claude/bpss-video
-XD=${XD:-95}
-V=$(sed -n 's/^Version: //p' $R/packaging/DEBIAN/control)
-/home/claude/mounts.sh >/dev/null 2>&1
-pgrep -x Xvfb -a | grep -q ":$XD " || { rm -f /tmp/.X$XD-lock /tmp/.X11-unix/X$XD; setsid -f Xvfb :$XD -screen 0 1600x1000x24 -nolisten tcp </dev/null >/dev/null 2>&1; sleep 1; }
-UI=${UI_TESTS:-ui_basic.py ui_record.py ui_steady.py ui_scrub.py ui_picture.py ui_sound.py ui_speed.py ui_backlog9.py ui_r10.py}
-MIC="BPSS_VIDEO_AUDIOSRC='audiotestsrc is-live=true freq=500'"
-mkdir -p /srv/jammy/src/reel && rsync -a --delete --exclude .git $R/ /srv/jammy/src/reel/
-if [ -z "${INSTALLED_ONLY:-}" ]; then
-echo "== engine"
-chroot /srv/jammy bash -c "cd /src/reel; python3 tests/test_engine.py; python3 tests/test_rename.py; python3 tests/test_cli.py; python3 tests/test_formats.py; python3 tests/test_backlog9.py; export $MIC; DISPLAY=:$XD python3 tests/test_r10.py" 2>&1 | grep -E '^FAIL|checks|FAILED|Traceback'
+R="$(cd "$(dirname "$0")/.." && pwd)"
+if [ -z "${RELEASE_PRIVATE_BUS:-}" ] && command -v dbus-run-session >/dev/null; then
+  # a session bus of its own, and a runtime folder of its own for what that bus starts (portals,
+  # keyring, gvfs), so nothing reaches the desktop's session
+  RT="$(mktemp -d)"; chmod 700 "$RT"
+  RELEASE_PRIVATE_BUS=1 XDG_RUNTIME_DIR="$RT" GIO_USE_VFS=local dbus-run-session -- bash "$0" "$@"; rc=$?
+  rm -rf "$RT"; exit $rc
+fi
+XD=${XD:-97}
+OUT="${OUT:-$(dirname "$R")/build}"
+V=$(sed -n 's/^Version: //p' "$R/packaging/DEBIAN/control")
+mkdir -p "$OUT"
+unset WAYLAND_DISPLAY PRINTER LPDEST
+# and never the printer: CUPS pointed nowhere, and lp/lpr/lpstat that only say what they were asked
+SHIM="$(mktemp -d)"
+for c in lp lpr lpstat; do printf '#!/bin/sh\necho "(test: %s $*)" >&2\nexit 0\n' "$c" > "$SHIM/$c"; chmod +x "$SHIM/$c"; done
+export PATH="$SHIM:$PATH" CUPS_SERVER=/nonexistent/socket
+DISPLAY=:$XD xdpyinfo >/dev/null 2>&1 || { rm -f /tmp/.X$XD-lock /tmp/.X11-unix/X$XD
+  setsid -f Xvfb :$XD -screen 0 1600x1000x24 -nolisten tcp </dev/null >/dev/null 2>&1; sleep 1; }
+export DISPLAY=:$XD
+export BPSS_VIDEO_AUDIOSRC="audiotestsrc is-live=true freq=500" BPSS_VIDEO_AUDIOSINK=fakesink
+SUITES=${SUITES:-test_engine.py test_rename.py test_cli.py test_formats.py test_sr08.py test_backlog9.py test_r10.py test_sr_p2.py}
+UI=${UI_TESTS:-ui_basic.py ui_record.py ui_steady.py ui_scrub.py ui_picture.py ui_sound.py ui_speed.py ui_backlog9.py ui_r10.py ui_sr_p2.py}
+# a suite that dies or never finishes prints nothing: say so instead of passing in silence
+judge() {  # name: reads the suite's output on stdin
+  out=$(cat); echo "$out" | grep -E '^FAIL|checks, |all passed|Traceback'
+  echo "$out" | grep -qE '^[0-9]+ checks, 0 failed|all passed' || echo "FAIL $1 did not finish"
+}
+throwaway() {  # a HOME and XDG folders of its own for each suite, gone afterwards
+  T="$(mktemp -d)"; mkdir -p "$T/home/.config"
+  env HOME="$T/home" XDG_CONFIG_HOME="$T/home/.config" XDG_CACHE_HOME="$T/cache" XDG_DATA_HOME="$T/data" \
+      XDG_STATE_HOME="$T/state" REEL_TEST_HOME="$T/home" "$@"; rc=$?
+  rm -rf "$T"; return $rc
+}
+
+if [ -n "${INSTALLED_ONLY:-}" ]; then
+  have="$(dpkg-query -W -f='${Version}' bpss-video 2>/dev/null)"
+  [ "$have" = "$V" ] && echo "installed: bpss-video $have" || echo "FAIL the installed bpss-video is '${have:-none}', not $V"
+  echo "command: $(bpss-video --version 2>&1)"
+  echo "== installed: suites"
+  for t in $SUITES; do
+    echo "$t"; (cd "$R/tests" && throwaway env PYTHONPATH=/usr/lib/bpss-video REEL_CMD=/usr/bin/bpss-video \
+      timeout 1800 python3 "$t" 2>&1) | judge "$t (installed)"
+  done
+  echo "== installed: ui"
+  for u in $UI; do
+    echo "$u"; (cd "$R/tests" && throwaway env UI_TIMEOUT=600 sh run_installed.sh "$R/tests/$u" 2>&1) | judge "$u (installed)"
+  done
+  echo "== installed: desktop themes"
+  (cd "$R/tests" && UI_TIMEOUT=400 sh theme_run.sh run_installed.sh 2>&1) | grep -E '^--|^FAIL|checks|Traceback'
+  echo "SKIP the upgrade over folio-reel and the last bpss-video (needs root: dpkg)"
+  echo "SKIP the Wayland pass (needs weston for the suite's tests/wl.sh)"
+  exit 0
+fi
+
+echo "== suites (source)"
+for t in $SUITES; do
+  echo "$t"; (cd "$R" && throwaway timeout 1800 python3 "tests/$t" 2>&1) | judge "$t"
+done
 echo "== ui (source)"
 for u in $UI; do
-  echo $u
-  chroot /srv/jammy bash -c "cd /src/reel; export $MIC; DISPLAY=:$XD UI_TIMEOUT=500 sh tests/run_ui.sh $u 2>&1 | grep -E '^FAIL|checks|Traceback'"
+  echo "$u"; (cd "$R" && throwaway env UI_TIMEOUT=600 sh tests/run_ui.sh "$u" 2>&1) | judge "$u"
 done
-echo "== desktop themes"
-chroot /srv/jammy bash -c "cd /src/reel; DISPLAY=:$XD UI_TIMEOUT=400 sh tests/theme_run.sh 2>&1 | grep -E '^--|^FAIL|checks|Traceback'"
+echo "== desktop themes (source)"
+(cd "$R" && UI_TIMEOUT=400 sh tests/theme_run.sh 2>&1) | grep -E '^--|^FAIL|checks|Traceback'
 echo "== walk"
-chroot /srv/jammy bash -c "cd /src/reel; DISPLAY=:$XD UI_TIMEOUT=1500 sh tests/run_ui.sh command_walk.py 2>&1 | grep -E '^ok|^FAIL|checks|Traceback'"
-fi
+(cd "$R" && throwaway env UI_TIMEOUT=1500 sh tests/run_ui.sh command_walk.py 2>&1) | grep -E '^FAIL|checks|Traceback'
 echo "== deb"
-sh $R/build-deb.sh /home/claude/out && ls -la /home/claude/out/bpss-video_${V}_all.deb
+sh "$R/build-deb.sh" "$OUT" && ls -la "$OUT/bpss-video_${V}_all.deb"
 echo "== X4-05: against the app it replaces"
-OLD_SRC=${OLD_SRC:-$R} bash /home/claude/bpss-suite/tools/compare-release.sh bpss-video /home/claude/bpss-video /home/claude/out/bpss-video_${V}_all.deb ${PREV:-/home/claude/bpss-debs/bpss-video_0.20.0_all.deb} || \
-  echo "X4-05 FAILED: this candidate shows less than the app it replaces"
-for m in ${MACHINES:-/srv/jammy /srv/nolo /srv/noble}; do
-  cp /home/claude/out/bpss-video_${V}_all.deb /home/claude/suite-debs/folio-reel_0.18.2_all.deb /home/claude/bpss-debs/bpss-video_0.20.0_all.deb $m/tmp/
-  # over the last release under the old name, as an update from 0.20.0, then a clean install
-  flock /home/claude/.dpkg.lock chroot $m bash -c "export DEBIAN_FRONTEND=noninteractive
-    dpkg -r bpss folio-studio >/dev/null 2>&1; dpkg -r bpss-video folio-reel >/dev/null 2>&1
-    apt-get install -y -q /tmp/folio-reel_0.18.2_all.deb >/dev/null 2>&1
-    echo \"before: \$(dpkg-query -W -f='\${Package} \${Version}' folio-reel 2>/dev/null)\"
-    apt-get install -y -q /tmp/bpss-video_${V}_all.deb >/tmp/reel-install.log 2>&1 || tail -5 /tmp/reel-install.log
-    dpkg -l folio-reel 2>/dev/null | grep -q '^ii' && echo 'FAIL the old package is still installed' || echo 'old package removed: ok'
-    grep -q 'application/x-bpss-video' /usr/share/applications/mimeinfo.cache && echo 'MIME handler registered: ok' || echo 'FAIL no MIME handler'
-    dpkg -r bpss-video >/dev/null 2>&1; apt-get install -y -q /tmp/bpss-video_0.20.0_all.deb >/dev/null 2>&1
-    echo \"update from \$(dpkg-query -W -f='\${Version}' bpss-video)\"; apt-get install -y -q /tmp/bpss-video_${V}_all.deb >/tmp/reel-install.log 2>&1 || tail -5 /tmp/reel-install.log
-    dpkg -l bpss-video | tail -1 | awk '{print \$1, \$3}'
-    dpkg -r bpss-video >/dev/null 2>&1; apt-get install -y -q /tmp/bpss-video_${V}_all.deb >/tmp/reel-install.log 2>&1 || tail -5 /tmp/reel-install.log
-    dpkg -l bpss-video | tail -1 | awk '{print \$1, \$3}'; bpss-video --version"
-  rm -rf $m/tmp/reeltests; mkdir -p $m/tmp/reeltests; cp -r $R/tests/* $m/tmp/reeltests/
-  echo "== installed in $m"
-  chroot $m bash -c "cd /tmp/reeltests; export PYTHONPATH=/usr/lib/bpss-video; python3 test_engine.py 2>&1 | grep -E '^FAIL|checks'; python3 test_rename.py 2>&1 | grep -E '^FAIL|checks'; REEL_CMD=/usr/bin/bpss-video python3 test_cli.py 2>&1 | grep -E '^FAIL|checks'; python3 test_formats.py 2>&1 | grep -E '^FAIL|checks|Traceback'; REEL_CMD=/usr/bin/bpss-video python3 test_backlog9.py 2>&1 | grep -E '^FAIL|checks|Traceback'; export $MIC; DISPLAY=:$XD python3 test_r10.py 2>&1 | grep -E '^FAIL|checks|Traceback'"
-  for u in $UI; do
-    chroot $m bash -c "cd /tmp/reeltests; export $MIC; DISPLAY=:$XD UI_TIMEOUT=500 sh run_installed.sh /tmp/reeltests/$u 2>&1 | grep -E '^FAIL|checks|Traceback'"
-  done
-  chroot $m bash -c "cd /tmp/reeltests; DISPLAY=:$XD UI_TIMEOUT=400 sh theme_run.sh run_installed.sh 2>&1 | grep -E '^--|^FAIL|checks|Traceback'"
-done
-echo "== Wayland (Weston) on 24.04"
-cp /home/claude/bpss-suite/tests/wl.sh /srv/noble/tmp/wl.sh
-chroot /srv/noble bash -c "cd /tmp/reeltests; DISPLAY=:$XD UI_TIMEOUT=600 /tmp/wl.sh sh -c 'sh run_installed.sh /tmp/reeltests/ui_basic.py; sh run_installed.sh /tmp/reeltests/ui_backlog9.py; sh theme_run.sh run_installed.sh' 2>&1 | grep -E '^-- |^FAIL|checks|Traceback'"
+if [ -d /srv/jammy ] || [ -n "${X405:-}" ]; then
+  SUITE="${SUITE:-$(dirname "$R")/suite}"
+  OLD_SRC=${OLD_SRC:-$R} bash "$SUITE/tools/compare-release.sh" bpss-video "$R" "$OUT/bpss-video_${V}_all.deb" ${PREV:-} || \
+    echo "X4-05 FAILED: this candidate shows less than the app it replaces"
+else
+  echo "SKIP X4-05 needs the suite's /srv/jammy chroot (set X405=1 to try anyway)"
+fi
+echo "== installed package"
+echo "SKIP install the candidate (needs root), then: INSTALLED_ONLY=1 tools/release.sh"
+echo "SKIP the upgrade over folio-reel and the last bpss-video (needs root: dpkg)"
+echo "SKIP the Wayland pass (needs weston for the suite's tests/wl.sh)"
 exit 0
