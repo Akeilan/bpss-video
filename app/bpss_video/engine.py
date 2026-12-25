@@ -2049,6 +2049,14 @@ class Exporter:
                               ("quantizer", "12" if stage else "20"), ("rc-lookahead", "10"),
                               ("bitrate", str(min(2048000, (cap * 4 if stage else cap) // 1000)))):
                 Gst.util_set_object_arg(el, prop, val)
+            # x264's own choice is 1.5 frame threads a core, and each holds frames of its own: at 4K
+            # on 12 cores that alone took 2.3 GB, which with the rest of the render made 3.3 GB
+            # (SR-73). About 40 megapixels of frames at once: 4 threads at 4K, 10 at 1440p, and the
+            # usual count at 1080p on most computers. The film is the same; only how many frames
+            # are worked on at once changes.
+            most = max(2, int(40e6 // max(1, w * h)))
+            if most < (os.cpu_count() or 1) * 3 // 2:
+                el.set_property("threads", most)
         elif name == "svtav1enc":
             # its quickest presets look worse than H.264 at the same size; 10 is quick and still smaller
             el.set_property("preset", 10)
