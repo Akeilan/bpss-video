@@ -135,15 +135,25 @@ def pixbuf(name, size):
     _open()
     pb = None
     base = name.replace(".uno:", "").lower()
+    from . import retro_icons
+    hsvg = retro_icons.hero_svg(base, dark=dark)
+    if hsvg is not None:
+        try:
+            pb = _load_svg(hsvg, size)
+        except Exception:
+            pb = None
     own = os.path.join(OWN, base + ".svg")
     candidates = []
-    if os.path.exists(own):
+    if pb is None and os.path.exists(own):
         try:
-            if dark:
-                with open(own) as f:
-                    pb = _load_svg(dark_svg(f.read()), size)
+            with open(own, encoding="utf-8") as f:
+                raw_svg = f.read()
+            if retro_icons.ENABLED:
+                pb = _load_svg(retro_icons.retro_svg(raw_svg, dark=dark), size)
+            elif dark:
+                pb = _load_svg(dark_svg(raw_svg), size)
             else:
-                pb = GdkPixbuf.Pixbuf.new_from_file_at_size(own, size, size)
+                pb = _load_svg(raw_svg, size)
         except Exception:
             pb = None
     if pb is None and _zip is not None:
@@ -166,9 +176,13 @@ def pixbuf(name, size):
             try:
                 if _kind == "svg":
                     loader.set_size(size, size)
-                    text = orange_svg(data.decode("utf-8", "replace"))
-                    if dark:
-                        text = dark_svg(text)
+                    raw_svg = data.decode("utf-8", "replace")
+                    if retro_icons.ENABLED:
+                        text = retro_icons.retro_svg(raw_svg, dark=dark)
+                    else:
+                        text = orange_svg(raw_svg)
+                        if dark:
+                            text = dark_svg(text)
                     data = text.encode()
                 loader.write(data)
                 loader.close()
