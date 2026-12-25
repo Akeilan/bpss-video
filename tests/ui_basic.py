@@ -16,10 +16,30 @@ try:
           "ribbon tabs", [t.name for t in win.ribbon.tabs])
     check(win.header.get_style_context().has_class("bpss-titlebar"), "the title bar is the suite's")
     img = shot("01_new")
-    r, g, b = pixel(img, 300, 4)
+    title = r, g, b = pixel(img, 300, 4)
     check(b > 80 and r < 60 and g < 90, "the title bar is navy blue", (r, g, b))
-    r, g, b = pixel(img, 5, 50)
-    check(r > 200 and g > 200 and b > 200, "the ribbon isn't coloured", (r, g, b))
+    # The ribbon is the suite's (0.23.0): in the light look a sun-washed band, gold at the left
+    # fading through cream to a pale wash of the app's colour, over a 2px gold line; in the dark
+    # look a plain dark grey. Either way it is not the title bar's navy.
+    from bpss_video import appearance as _appearance
+    body = win.ribbon.stack
+    bw, bh = body.get_allocated_width(), body.get_allocated_height()
+    lx, my = body.translate_coordinates(win, 2, bh // 2)
+    rx, _ = body.translate_coordinates(win, bw - 3, bh // 2)
+    _, by = body.translate_coordinates(win, 0, bh - 1)
+    left, right, line = pixel(img, lx, my), pixel(img, rx, my), pixel(img, lx, by)
+    lum = lambda c: (c[0] * 299 + c[1] * 587 + c[2] * 114) / 1000
+    if _appearance.is_dark():
+        check(all(lum(c) < 70 and max(c) - min(c) < 16 for c in (left, right)),
+              "dark look: the ribbon is plain dark grey", (left, right))
+    else:
+        check(left[0] > 235 and 200 < left[1] < 240 and left[2] < 190 and left[0] - left[2] > 50,
+              "light look: the ribbon starts gold at the left", left)
+        wash = tuple(round(t * 0.16 + 255 * 0.84) for t in title)   # mix(@accent, white, 0.84)
+        check(all(abs(a - w) <= 8 for a, w in zip(right, wash)),
+              "light look: it ends in a pale wash of the app's colour", (right, wash))
+        check(line[0] > 170 and line[2] < 90 and line[0] - line[2] > 100,
+              "light look: a gold line under the ribbon", line)
     tips = [c for c in win.ribbon.controls if (c.get_tooltip_markup() or "").count("<b>")]
     check(len(tips) > 20, "ScreenTips: the ribbon's buttons have a title and a description", len(tips))
 
