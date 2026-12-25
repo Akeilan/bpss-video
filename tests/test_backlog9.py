@@ -595,6 +595,18 @@ out, ok, ex = export(p, "mpg.mp4")
 got = colours(out, [0.25, 1.25, 2.25, 6.25, 7.4])
 check(ok and got == ["red", "green", "blue", "white", "gray"] and m.get("offset", 0) > 0.1,
       "R9-18: an .mpg plays from its first picture, to its last", (got, m.get("offset")))
+# SR-74: GStreamer's MPEG reader seeks short of where it is asked, so the film plays from a copy that
+# seeks true; a cut part-way through an .mpg goes on from the frame it was cut at
+p = proj()
+m = media(p, "steps.mpg")
+p.add_clip("video", m)
+p.split_at(1.5)
+check(any(j[0] == "remux" for j in engine.to_prepare(p)) or engine.remux_copy(m["uri"]) is not None,
+      "SR-74: an .mpg that starts late gets its copy before an export")
+out, ok, ex = export(p, "mpgcut.mp4")
+got = colours(out, [0.25, 1.25, 1.75, 2.25, 3.25, 7.4])
+check(ok and got == ["red", "green", "green", "blue", "yellow", "gray"], "SR-74: a cut in an .mpg goes on from the frame it was cut at",
+      got)
 
 # ---------------------------------------------------------------- R9-06, R9-21: words
 p = proj()

@@ -268,10 +268,76 @@ def make_sound_copy(info, on_progress=None, stop=None, timeout=3600):
     return None
 
 
+# ------------------------------------------------- MPEG files that seek true (SR-74)
+def remux_dir():
+    d = os.path.join(GLib.get_user_cache_dir(), "bpss-video", "remux")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def wants_remux(media):
+    """True for an MPEG program stream whose clock starts past zero (R9-18). GStreamer's reader
+    for those seeks short of where it is asked: asked for the first picture it starts half a
+    second or more in, so an export opened on a frozen frame and left out the film's end. The
+    same pictures and sound, copied as they are into Matroska with the clock starting at zero,
+    seek to the frame."""
+    return bool(media and not media.get("is_image") and float(media.get("offset") or 0) > 0
+                and (model.uri_to_path(media.get("uri") or "") or "").lower().endswith(LATE_EXT))
+
+
+def remux_path(uri):
+    import hashlib
+    path = model.uri_to_path(uri) or uri
+    try:
+        st = os.stat(path)
+        stamp = "%d-%d" % (st.st_size, int(st.st_mtime))
+    except OSError:
+        stamp = "0-0"
+    key = hashlib.sha1(("%s|%s" % (uri, stamp)).encode()).hexdigest()[:16]
+    return os.path.join(remux_dir(), "%s.mkv" % key)
+
+
+def remux_copy(uri):
+    """The Matroska copy of an MPEG file, if it has been made, else None."""
+    p = remux_path(uri)
+    return p if os.path.exists(p) and os.path.getsize(p) > 0 else None
+
+
+def make_remux_copy(info, on_progress=None, stop=None, timeout=3600):
+    """Copy an MPEG file's first picture and sound streams into Matroska, unchanged, the clock
+    starting at the file's first timestamp. Sound Matroska can't hold as it is (DVD's LPCM) is
+    made FLAC instead. Returns the copy's path, or None."""
+    if not wants_remux(info):
+        return None
+    out = remux_path(info["uri"])
+    if os.path.exists(out) and os.path.getsize(out) > 0:
+        return out
+    exe = ffmpeg_path()
+    src = model.uri_to_path(info["uri"])
+    if exe is None or not src or not os.path.exists(src):
+        return None
+    dur = float(info.get("duration") or 0) + float(info.get("offset") or 0)
+    part = out + ".part"
+    head = [exe, "-nostdin", "-y", "-loglevel", "error", "-progress", "pipe:1", "-fflags", "+genpts", "-i", src,
+            "-map", "0:v:0?", "-map", "0:a:0?", "-sn", "-dn", "-c:v", "copy"]
+    for sound in (["-c:a", "copy"], ["-c:a", "flac"]):
+        ok = _ffmpeg_run(head + sound + ["-f", "matroska", part], dur, on_progress, stop, timeout)
+        if ok and os.path.exists(part) and os.path.getsize(part) > 0:
+            os.replace(part, out)
+            _assets.pop(GLib.filename_to_uri(out, None), None)
+            return out
+        if os.path.exists(part):
+            os.remove(part)
+        if stop and stop():
+            break
+    return None
+
+
 def to_prepare(project):
-    """What has to be made before this project can be rendered exactly: [("sound", media) or
-    ("fix", media, settings)]. Lossless sound for clips on the sound tracks, and the corrected or
-    retimed copies clips are waiting on (R9-09, R9-11)."""
+    """What has to be made before this project can be rendered exactly: [("sound", media),
+    ("fix", media, settings) or ("remux", media)]. Lossless sound for clips on the sound tracks,
+    the corrected or retimed copies clips are waiting on (R9-09, R9-11), and the Matroska copy of
+    an MPEG file that starts late (SR-74)."""
     out, seen = [], set()
     have = have_ffmpeg()
     for name in model.TRACKS:
@@ -283,6 +349,9 @@ def to_prepare(project):
             if m is None or m.get("is_image") or not os.path.exists(path) or not have:
                 continue
             st = fix_settings(c)
+            if st is None and wants_remux(m) and remux_copy(c["media"]) is None and ("remux", c["media"]) not in seen:
+                seen.add(("remux", c["media"]))
+                out.append(("remux", m))
             if st is not None:
                 if fixed_copy(c["media"], c) is None and ("fix", c["media"], st) not in seen:
                     seen.add(("fix", c["media"], st))
@@ -306,7 +375,12 @@ def prepare(project, on_progress=None, stop=None):
         prog(0.0)
         if stop and stop():
             break
-        got = make_sound_copy(job[1], prog, stop) if job[0] == "sound" else make_fix(job[1], job[2], prog, stop)
+        if job[0] == "sound":
+            got = make_sound_copy(job[1], prog, stop)
+        elif job[0] == "remux":
+            got = make_remux_copy(job[1], prog, stop)
+        else:
+            got = make_fix(job[1], job[2], prog, stop)
         if got:
             made += 1
     return made
@@ -1342,6 +1416,13 @@ def _add(project, layer, track, c, width, height, ex, proxies=False, preview=Fal
                 uri = GLib.filename_to_uri(pp, None)
                 pw, ph = proxy_size(media)
                 media = dict(media, width=pw, height=ph, upright=False)
+        remuxed = None
+        if fixed is None and late and uri == c["media"]:
+            # an MPEG file that starts late plays from its Matroska copy, which seeks true and
+            # starts at the film's first timestamp, so nothing is added to its in point (SR-74)
+            remuxed = remux_copy(uri)
+            if remuxed is not None:
+                uri = GLib.filename_to_uri(remuxed, None)
         a = asset(uri)
         if track in model.PICTURE_TRACKS and c.get("hidden"):
             # a hidden picture (R10-04) is left out; its sound, if it has its own, still plays
@@ -1356,7 +1437,7 @@ def _add(project, layer, track, c, width, height, ex, proxies=False, preview=Fal
             types = GES.TrackType.UNKNOWN
         sp = float(c.get("speed", 1.0))
         inpoint, mdur = c["inpoint"], float(media["duration"])
-        if fixed is None:
+        if fixed is None and remuxed is None:
             inpoint, mdur = inpoint + late, mdur + late
         if retimed:
             sp = want[3]
@@ -1377,7 +1458,9 @@ def _add(project, layer, track, c, width, height, ex, proxies=False, preview=Fal
             return None
         sound_of = clip
         if apart is not None:
-            sound_of = layer.add_asset(asset(apart), ns(c["start"]), ns(inpoint), ns(span), GES.TrackType.AUDIO) or clip
+            # the lossless sound keeps the file's own clock, which the Matroska copy doesn't
+            sin = inpoint + (late if remuxed is not None else 0.0)
+            sound_of = layer.add_asset(asset(apart), ns(c["start"]), ns(sin), ns(span), GES.TrackType.AUDIO) or clip
         if abs(sp - 1.0) > 1e-6:
             if media.get("has_video") and track in model.PICTURE_TRACKS:
                 clip.add(GES.Effect.new("videorate rate=%f" % sp))

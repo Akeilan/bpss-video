@@ -846,10 +846,12 @@ class ReelWindow(Gtk.ApplicationWindow):
         return out, strangers
 
     def _start_sound_copies(self, media):
-        """Make the lossless copy of each film's sound in the background (R9-11); the preview
-        picks it up when it is ready, and an export waits for any that are not."""
-        todo = [dict(m) for m in media if engine.wants_sound_copy(m) and m["uri"] not in self._copying
-                and engine.sound_copy(m["uri"]) is None and engine.have_ffmpeg()
+        """Make the lossless copy of each film's sound in the background (R9-11), and the
+        Matroska copy of an MPEG file that starts late (SR-74); the preview picks them up when
+        they are ready, and an export waits for any that are not."""
+        todo = [dict(m) for m in media if m["uri"] not in self._copying and engine.have_ffmpeg()
+                and ((engine.wants_sound_copy(m) and engine.sound_copy(m["uri"]) is None)
+                     or (engine.wants_remux(m) and engine.remux_copy(m["uri"]) is None))
                 and os.path.exists(model.uri_to_path(m["uri"]) or "")]
         if not todo:
             return 0
@@ -858,10 +860,12 @@ class ReelWindow(Gtk.ApplicationWindow):
 
         def work():
             for m in todo:
-                try:
-                    got = engine.make_sound_copy(m)
-                except Exception:       # noqa: BLE001
-                    got = None
+                got = False
+                for make in (engine.make_remux_copy, engine.make_sound_copy):
+                    try:
+                        got = bool(make(m)) or got
+                    except Exception:       # noqa: BLE001
+                        pass
                 GLib.idle_add(self._sound_copy_done, m["uri"], bool(got))
         import threading
         threading.Thread(target=work, daemon=True).start()
