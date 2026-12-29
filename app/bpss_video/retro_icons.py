@@ -157,6 +157,15 @@ _HERO_BODIES = {
         '<rect x="2.5" y="11" width="19" height="7" fill="{tint_gold}" stroke="{gold}" stroke-width="1.4"/>'
         '<text x="12" y="16.4" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="5.8" font-weight="bold" fill="{gold}">PDF</text>'
     ),
+    "export": (
+        '<polygon points="3,5 17,5 17,19 3,19" fill="{surface}" stroke="{primary}" stroke-width="1.8"/>'
+        '<rect x="5" y="7" width="2" height="2" fill="{tint_violet}" stroke="{violet}" stroke-width="0.9"/>'
+        '<rect x="5" y="11" width="2" height="2" fill="{tint_violet}" stroke="{violet}" stroke-width="0.9"/>'
+        '<rect x="5" y="15" width="2" height="2" fill="{tint_violet}" stroke="{violet}" stroke-width="0.9"/>'
+        '<polygon points="9.5,9.5 14,12 9.5,14.5" fill="{tint_violet}" stroke="{violet}" stroke-width="1.2"/>'
+        '<line x1="13" y1="12" x2="21" y2="12" stroke="{gold}" stroke-width="2.1"/>'
+        '<polyline points="17.5,8.5 21.2,12 17.5,15.5" fill="none" stroke="{gold}" stroke-width="2.1"/>'
+    ),
     "undo": (
         '<polyline points="19,19.5 19,12 15.5,8.5 5.5,8.5" fill="none" stroke="{primary}" stroke-width="2.1"/>'
         '<polyline points="10,4.2 4.5,8.5 10,12.8" fill="none" stroke="{gold}" stroke-width="2.1"/>'
@@ -360,7 +369,7 @@ ALIASES = {
     "reel-play": "play",
     "reel-pause": "pause",
     "reel-stop": "stop",
-    "reel-export": "pdf",
+    "reel-export": "export",
     "formatpaintbrush": "brush",
 }
 

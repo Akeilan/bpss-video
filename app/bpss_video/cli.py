@@ -62,6 +62,9 @@ def render(args):
         except (IndexError, ValueError):
             _say("usage: bpss-video --render --raw WIDTHxHEIGHT FPS OUT.mp4")
             return 2
+        if not (1 <= w <= 16384 and 1 <= h <= 16384 and 1 <= fps <= 240):
+            _say("WIDTH and HEIGHT must be 1..16384 and FPS must be 1..240")
+            return 2
         return render_raw(w, h, fps, out, fmt)
     if len(args) < 2:
         _say("usage: bpss-video --render PROJECT.reel OUT.mp4 [--preset 1080p]")
@@ -113,6 +116,9 @@ def render(args):
 
 def render_raw(w, h, fps, out, fmt="mp4"):
     """Frames on stdin (BGRA, w*h*4 bytes each) to a video file."""
+    if not (1 <= int(w) <= 16384 and 1 <= int(h) <= 16384 and 1 <= int(fps) <= 240):
+        _say("Can't render: invalid size or frame rate")
+        return 2
     h264 = "x264enc speed-preset=faster ! video/x-h264,profile=high ! h264parse"
     if fmt == "webm":
         venc = "vp9enc deadline=1 cpu-used=8 row-mt=true" if Gst.ElementFactory.find("vp9enc") else "vp8enc deadline=1"

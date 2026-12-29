@@ -100,7 +100,7 @@ check(d is not None and d > 1.5 and rec.broken is None, "Stop still finishes a r
 # timeline (proxies on), one colour a second: red first, for a whole second, 8 s in all.
 import array  # noqa: E402
 from bpss_video import engine, model  # noqa: E402
-FF = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
+FF = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y"]
 COLS = ["red", "green", "blue", "yellow", "magenta", "cyan", "white", "gray"]
 RGB = {"red": (255, 0, 0), "green": (0, 128, 0), "blue": (0, 0, 255), "yellow": (255, 255, 0), "magenta": (255, 0, 255),
        "cyan": (0, 255, 255), "white": (255, 255, 255), "gray": (128, 128, 128), "black": (0, 0, 0)}
@@ -118,14 +118,15 @@ subprocess.run(FF + ["-i", STEPS, "-c:v", "mpeg2video", "-c:a", "mp2", MPG], che
 
 
 def colour(path, t):
-    r = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-ss", "%.3f" % t, "-frames:v", "1", "-vf",
-                        "scale=1:1:flags=area", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True).stdout
+    r = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", path, "-ss", "%.3f" % t, "-frames:v", "1", "-vf",
+                        "scale=1:1:flags=area", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                       stdin=subprocess.DEVNULL, capture_output=True).stdout
     return min(RGB, key=lambda k: sum((a - b) ** 2 for a, b in zip(RGB[k], r))) if len(r) >= 3 else "none"
 
 
 def tone(path, t0, t1):
-    r = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-vn", "-ac", "1", "-ar", "48000", "-f", "s16le", "-"],
-                       capture_output=True).stdout
+    r = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", path, "-vn", "-ac", "1", "-ar", "48000", "-f", "s16le", "-"],
+                       stdin=subprocess.DEVNULL, capture_output=True).stdout
     a = array.array("h")
     a.frombytes(r[:len(r) // 2 * 2])
     seg = a[int(t0 * 48000):int(t1 * 48000)]

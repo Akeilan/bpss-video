@@ -35,14 +35,15 @@ try:
         ins += ["-f", "lavfi", "-t", "1", "-i", "color=c=%s:s=640x360:r=25" % col,
                 "-f", "lavfi", "-t", "1", "-i", "sine=frequency=%d:sample_rate=48000" % (300 + 100 * n)]
         fc += "[%d:v][%d:a]" % (2 * n, 2 * n + 1)
-    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"] + ins +
+    subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y"] + ins +
                    ["-filter_complex", fc + "concat=n=8:v=1:a=1[v][a]", "-map", "[v]", "-map", "[a]", "-c:v", "libx264",
-                    "-preset", "veryfast", "-g", "25", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ac", "2", FILM], check=True)
+                    "-preset", "veryfast", "-g", "25", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ac", "2", FILM],
+                   stdin=subprocess.DEVNULL, check=True)
     FURI = model.path_to_uri(FILM)
 
     def centre(path, t):
-        r = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-ss", str(t), "-frames:v", "1", "-vf", "scale=1:1",
-                            "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True).stdout
+        r = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", path, "-ss", str(t), "-frames:v", "1", "-vf", "scale=1:1",
+                            "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdin=subprocess.DEVNULL, capture_output=True).stdout
         return tuple(r[:3]) if len(r) >= 3 else None
 
     # ---------------------------------------------------------------- R9-07: Clip Settings for an ordinary clip

@@ -118,6 +118,27 @@ check(len(w) == engine.wave_points(m["duration"]) and max(w or [0]) > 0.5, "and 
 b = engine.brightness_at(REAL, [0.5, 1.0])
 check(all(v is not None and v > 30 for v in b), "and looking at a film still works", b)
 
+# ------------------------------------------------- relative traversal, dimension bounds, --raw validation
+proj_dir = os.path.join(T, "proj")
+os.makedirs(proj_dir, exist_ok=True)
+outside = os.path.join(T, "outside.mp4")
+open(outside, "wb").write(b"x")
+for label, rel in (("traversal", "../outside.mp4"), ("absolute", outside)):
+    rpath = os.path.join(proj_dir, label + ".reel")
+    json.dump({"width": 99999999, "height": 99999999, "fps": 30,
+               "media": [{"uri": "file:///nonexistent/gone.mp4", "relative": rel, "name": "gone.mp4", "duration": 1.0}],
+               "tracks": {t: [] for t in model.TRACKS}}, open(rpath, "w"))
+    pr = model.Project.load(rpath)
+    check(pr.data["media"][0]["uri"] == "file:///nonexistent/gone.mp4",
+          "relative path (%s) cannot escape project folder" % label, pr.data["media"][0]["uri"])
+    check(pr.data["width"] == 1920 and pr.data["height"] == 1080,
+          "check_project clamps huge dimensions (%s)" % label, (pr.data["width"], pr.data["height"]))
+
+from bpss_video import cli  # noqa: E402
+check(cli.render(["--raw", "0x720", "30", os.path.join(T, "bad.mp4")]) == 2, "--render --raw refuses zero width")
+check(cli.render(["--raw", "99999x720", "30", os.path.join(T, "bad.mp4")]) == 2, "--render --raw refuses huge width")
+check(cli.render(["--raw", "320x240", "0", os.path.join(T, "bad.mp4")]) == 2, "--render --raw refuses zero fps")
+
 # a plain full path in a project is taken too
 d = json.load(open(reel, encoding="utf-8"))
 d["media"] = [dict(good_media, uri=CLIP)]

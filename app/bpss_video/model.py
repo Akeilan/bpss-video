@@ -1478,6 +1478,8 @@ class Project:
     @classmethod
     def load(cls, path):
         try:
+            if os.path.getsize(path) > 64 << 20:
+                raise EditError("That project file is too large to open (over 64 MB).")
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
         except UnicodeDecodeError:
@@ -1485,7 +1487,7 @@ class Project:
         except ValueError:
             raise EditError("That isn't a Video Editor project, or the file is damaged.")
         data = check_project(data)
-        base = os.path.dirname(os.path.abspath(path))
+        base = os.path.realpath(os.path.dirname(os.path.abspath(path)))
         uri_map = {}
         for m in data.get("media", []):
             # media moved along with the project (e.g. a folder copied to another computer)
@@ -1494,9 +1496,15 @@ class Project:
             if not p or os.path.exists(p):
                 continue
             found = None
-            if rel and os.path.exists(os.path.join(base, rel)):
-                found = os.path.normpath(os.path.join(base, rel))
-            elif os.path.exists(os.path.join(base, os.path.basename(p))):
+            if isinstance(rel, str) and rel and "\x00" not in rel and not os.path.isabs(rel):
+                cand = os.path.realpath(os.path.join(base, rel))
+                try:
+                    inside = os.path.commonpath([base, cand]) == base
+                except ValueError:
+                    inside = False
+                if inside and os.path.exists(cand):
+                    found = cand
+            if found is None and os.path.exists(os.path.join(base, os.path.basename(p))):
                 found = os.path.join(base, os.path.basename(p))      # beside the project, by name (R9-02)
             if found:
                 new = path_to_uri(found)
@@ -1555,8 +1563,8 @@ def check_project(data):
     if not isinstance(data, dict) or not isinstance(data.get("tracks"), dict):
         raise EditError("That isn't a Video Editor project.")
     w, h, fps = _number(data.get("width")), _number(data.get("height")), _number(data.get("fps"))
-    data["width"] = int(w) if w and w >= 16 else 1920
-    data["height"] = int(h) if h and h >= 16 else 1080
+    data["width"] = int(w) if w and 16 <= w <= 16384 else 1920
+    data["height"] = int(h) if h and 16 <= h <= 16384 else 1080
     data["fps"] = int(fps) if fps and 1 <= fps <= 240 else 30
     media = [m for m in (data.get("media") if isinstance(data.get("media"), list) else [])
              if isinstance(m, dict) and isinstance(m.get("uri"), str)]

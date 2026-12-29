@@ -115,9 +115,10 @@ for fmt, via in runs:
 def clip(name, noise):
     path = os.path.join(tempfile.gettempdir(), "reel_media", name)
     if not os.path.exists(path):
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-t", "4", "-i",
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-t", "4", "-i",
                         "testsrc2=s=1280x720:r=25,noise=alls=%d:allf=t" % noise,
-                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", path], check=True)
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", path],
+                       stdin=subprocess.DEVNULL, check=True)
     pr = model.Project(model.new_project(1280, 720, 25))
     pr.add_clip("video", pr.add_media(engine.probe(path)))
     return pr

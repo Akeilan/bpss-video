@@ -47,7 +47,7 @@ def raises(fn):
 # ---------------------------------------------------------------- the test media
 MD = os.environ.get("REEL_B9_MEDIA") or os.path.join(tempfile.gettempdir(), "reel_b9_media")
 os.makedirs(MD, exist_ok=True)
-FF = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
+FF = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y"]
 COLS = ["red", "green", "blue", "yellow", "magenta", "cyan", "white", "gray"]
 RGB = {"red": (255, 0, 0), "green": (0, 128, 0), "blue": (0, 0, 255), "yellow": (255, 255, 0), "magenta": (255, 0, 255),
        "cyan": (0, 255, 255), "white": (255, 255, 255), "gray": (128, 128, 128), "black": (0, 0, 0)}
@@ -104,9 +104,9 @@ def export(p, name, preset="720p", prepare=True):
 
 
 def frame(path, t, w=32, h=18):
-    r = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-ss", "%.3f" % t, "-frames:v", "1", "-vf",
+    r = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", path, "-ss", "%.3f" % t, "-frames:v", "1", "-vf",
                         "scale=%d:%d:flags=area" % (w, h), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
-                       capture_output=True).stdout
+                       stdin=subprocess.DEVNULL, capture_output=True).stdout
     return r if len(r) >= w * h * 3 else None
 
 
@@ -138,8 +138,8 @@ def size_of(path):
 
 
 def sound(path):
-    r = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-vn", "-ac", "1", "-ar", "48000", "-f", "s16le", "-"],
-                       capture_output=True).stdout
+    r = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", path, "-vn", "-ac", "1", "-ar", "48000", "-f", "s16le", "-"],
+                       stdin=subprocess.DEVNULL, capture_output=True).stdout
     a = array.array("h")
     a.frombytes(r[:len(r) // 2 * 2])
     return a
