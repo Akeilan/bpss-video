@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Video Editor
+Name=BPSS Video Editor
 GenericName=Video Editor
 Comment=Part of the Basic Productivity Software Suite
 Exec=bpss-video %F
